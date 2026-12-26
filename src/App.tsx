@@ -1,0 +1,486 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+
+type Provider = { id: string; name: string; url: string; color: string; grad: string };
+type Account = {
+  id: string; name: string; provider: string; category: string;
+  note?: string; favorite?: boolean; lastUsed?: number; uses?: number;
+  proxy?: string; timezone?: string;
+};
+type Template = { id: string; title: string; text: string };
+type BoardEntry = { id: string; text: string; source: string; ts: number };
+type ChainStep = { from: string; to: string; sent: string; answer: string; ts: number };
+type Chain = { id: string; title: string; steps: ChainStep[]; ts: number };
+const RELAY_STYLES: [string, string][] = [
+  ["review", "নিচের উত্তরটা আরেকটা AI দিয়েছে। যাচাই করে ভুল/দুর্বল জায়গাগুলো ধরো, তারপর আরও ভালো করে লিখে দাও:\n\n"],
+  ["improve", "নিচের লেখাটা আরও ভালো, পরিষ্কার আর কার্যকর করে সাজিয়ে দাও:\n\n"],
+  ["summarize", "নিচের লেখাটার সারাংশ দাও, মূল point-গুলো bullet-এ:\n\n"],
+  ["translate", "নিচের লেখাটা সহজ বাংলায় অনুবাদ করো:\n\n"],
+  ["continue", "নিচের লেখাটা থেকে এগিয়ে যাও, পরের অংশটা লেখো:\n\n"],
+  ["raw", ""],
+];
+
+const PROVIDERS: Provider[] = [
+  { id: "muse", name: "Muse", url: "https://muse.ai", color: "#7c3aed", grad: "linear-gradient(135deg,#7c3aed,#c026d3)" },
+  { id: "chatgpt", name: "ChatGPT", url: "https://chatgpt.com", color: "#10a37f", grad: "linear-gradient(135deg,#10a37f,#065f46)" },
+  { id: "claude", name: "Claude", url: "https://claude.ai", color: "#d97757", grad: "linear-gradient(135deg,#e08a63,#b45309)" },
+  { id: "gemini", name: "Gemini", url: "https://gemini.google.com", color: "#4285f4", grad: "linear-gradient(135deg,#4285f4,#9333ea)" },
+  { id: "deepseek", name: "DeepSeek", url: "https://chat.deepseek.com", color: "#4d6bfe", grad: "linear-gradient(135deg,#4d6bfe,#1e3a8a)" },
+  { id: "grok", name: "Grok", url: "https://grok.com", color: "#374151", grad: "linear-gradient(135deg,#4b5563,#030712)" },
+  { id: "manus", name: "Manus", url: "https://manus.im", color: "#f59e0b", grad: "linear-gradient(135deg,#f59e0b,#b45309)" },
+  { id: "perplexity", name: "Perplexity", url: "https://www.perplexity.ai", color: "#20808d", grad: "linear-gradient(135deg,#22d3ee,#155e75)" },
+];
+const CATEGORIES = ["Work", "Personal", "Research", "Creator", "Other"];
+const DEFAULT_TEMPLATES: Template[] = [
+  { id: "t1", title: "বাংলায় সহজ করে বোঝাও", text: "নিচের বিষয়টা একদম সহজ বাংলায়, উদাহরণ দিয়ে বোঝাও:\n" },
+  { id: "t2", title: "Ad copy — 5 angle", text: "এই product-এর জন্য 5টা আলাদা angle-এ emotional ad copy লেখো, প্রতিটা 2-3 লাইন:\n" },
+  { id: "t3", title: "সারাংশ + action", text: "নিচের লেখাটার সারাংশ দাও, তারপর করণীয় কাজগুলো bullet-এ সাজাও:\n" },
+  { id: "t4", title: "ভুল ধরে ঠিক করো", text: "নিচের লেখাটা যাচাই করে ভুলগুলো ধরে, ঠিক করে আবার লিখে দাও:\n" },
+];
+const LS = { accounts: "aiadda.accounts.v1", pin: "aiadda.pinHash.v1", theme: "aiadda.theme", templates: "aiadda.templates.v1", board: "aiadda.board.v1", chains: "aiadda.chains.v1", debate: "aiadda.debate.v1" };
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+const isTauri = () => "__TAURI_INTERNALS__" in window;
+async function sha256(t: string) {
+  const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t));
+  return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+function load<T>(k: string, d: T): T { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } }
+
+export default function App() {
+  const [accounts, setAccounts] = useState<Account[]>(() => load(LS.accounts, []));
+  const [templates, setTemplates] = useState<Template[]>(() => load(LS.templates, DEFAULT_TEMPLATES));
+  const [theme, setTheme] = useState(() => localStorage.getItem(LS.theme) || "auto");
+  const [tab, setTab] = useState<"accounts" | "relay" | "broadcast" | "templates" | "settings">("accounts");
+  const [filter, setFilter] = useState("All");
+  const [search, setSearch] = useState("");
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [prompt, setPrompt] = useState("");
+  const [msg, setMsg] = useState("");
+  const [form, setForm] = useState({ name: "", provider: "muse", category: "Work", note: "", proxy: "", timezone: "" });
+  const [locked, setLocked] = useState(() => !!localStorage.getItem(LS.pin));
+  const [pinInput, setPinInput] = useState("");
+  const [newPin, setNewPin] = useState("");
+  const [tplForm, setTplForm] = useState({ title: "", text: "" });
+  const searchRef = useRef<HTMLInputElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [board, setBoard] = useState<BoardEntry[]>(() => load(LS.board, []));
+  const [chains, setChains] = useState<Chain[]>(() => load(LS.chains, []));
+  const [debate, setDebate] = useState<{ q: string; answers: Record<string, string> }>(() => load(LS.debate, { q: "", answers: {} }));
+  const [relay, setRelay] = useState({ from: "", to: "", style: "review", text: "", answer: "", chainId: "" });
+  const [askQ, setAskQ] = useState("");
+  const [askAnswers, setAskAnswers] = useState<Record<string, string>>({});
+  const [boardForm, setBoardForm] = useState({ text: "", source: "আমি", target: "" });
+
+  useEffect(() => { localStorage.setItem(LS.accounts, JSON.stringify(accounts)); }, [accounts]);
+  useEffect(() => { localStorage.setItem(LS.templates, JSON.stringify(templates)); }, [templates]);
+  useEffect(() => { localStorage.setItem(LS.board, JSON.stringify(board)); }, [board]);
+  useEffect(() => { localStorage.setItem(LS.chains, JSON.stringify(chains)); }, [chains]);
+  useEffect(() => { localStorage.setItem(LS.debate, JSON.stringify(debate)); }, [debate]);
+  useEffect(() => {
+    localStorage.setItem(LS.theme, theme);
+    const dark = theme === "dark" || (theme === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+  }, [theme]);
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setTab("accounts"); searchRef.current?.focus(); }
+      if ((e.ctrlKey || e.metaKey) && e.key === "1") setTab("accounts");
+      if ((e.ctrlKey || e.metaKey) && e.key === "2") setTab("broadcast");
+      if ((e.ctrlKey || e.metaKey) && e.key === "3") setTab("templates");
+      if ((e.ctrlKey || e.metaKey) && e.key === "4") setTab("relay");
+    };
+    addEventListener("keydown", h); return () => removeEventListener("keydown", h);
+  }, []);
+
+  const providerOf = (a: Account) => PROVIDERS.find((p) => p.id === a.provider) || PROVIDERS[0];
+  const visible = useMemo(() => accounts
+    .filter((a) => (filter === "All" || a.category === filter || a.provider === filter || (filter === "★" && a.favorite)) &&
+      (a.name + a.provider + a.category + (a.note || "")).toLowerCase().includes(search.toLowerCase()))
+    .sort((x, y) => Number(y.favorite || false) - Number(x.favorite || false) || (y.lastUsed || 0) - (x.lastUsed || 0)),
+    [accounts, filter, search]);
+  const recent = useMemo(() => [...accounts].filter((a) => a.lastUsed).sort((x, y) => (y.lastUsed || 0) - (x.lastUsed || 0)).slice(0, 5), [accounts]);
+
+  async function openAccount(a: Account) {
+    setAccounts((prev) => prev.map((x) => x.id === a.id ? { ...x, lastUsed: Date.now(), uses: (x.uses || 0) + 1 } : x));
+    const url = providerOf(a).url;
+    if (isTauri()) {
+      try { await invoke("open_account", { id: a.id, title: `${providerOf(a).name} — ${a.name} · AI Adda`, url }); return; }
+      catch (e) { setMsg(`খুলতে সমস্যা: ${e}`); }
+    }
+    window.open(url, "_blank");
+  }
+  function addAccount() {
+    if (!form.name.trim()) { setMsg("Account-এর নাম দাও।"); return; }
+    setAccounts((p) => [...p, { id: uid(), ...form, name: form.name.trim() }]);
+    setForm({ ...form, name: "", note: "", proxy: "", timezone: "" });
+    setMsg("Account যোগ হয়েছে। Open চাপলে provider-এর নিজের page-এ login করবে।");
+  }
+  async function broadcast() {
+    if (!prompt.trim()) { setMsg("আগে prompt লেখো।"); return; }
+    const targets = accounts.filter((a) => selected.has(a.id));
+    if (!targets.length) { setMsg("Account select করো (card-এর checkbox)।"); return; }
+    await navigator.clipboard.writeText(prompt);
+    setMsg(`Prompt copy হয়েছে — ${targets.length}টা account খুলছি, প্রতিটায় paste করে পাঠাও।`);
+    for (const a of targets) await openAccount(a);
+  }
+  async function compare() {
+    const targets = accounts.filter((a) => selected.has(a.id)).slice(0, 2);
+    if (targets.length < 2) { setMsg("Compare-এর জন্য ২টা account select করো।"); return; }
+    if (prompt.trim()) await navigator.clipboard.writeText(prompt);
+    setMsg("২টা account পাশাপাশি খুলছি — prompt copy করা আছে, দুটোতেই paste করো।");
+    for (const a of targets) await openAccount(a);
+  }
+  const accName = (id: string) => { const a = accounts.find((x) => x.id === id); return a ? `${providerOf(a).name} · ${a.name}` : id; };
+  async function copyOpen(a: Account, text: string, note: string) {
+    await navigator.clipboard.writeText(text);
+    setMsg(note);
+    await openAccount(a);
+  }
+  async function doRelay() {
+    const to = accounts.find((a) => a.id === relay.to);
+    if (!to) { setMsg("কোন account-এ পাঠাবে সেটা select করো।"); return; }
+    if (!relay.text.trim()) { setMsg("পাঠানোর লেখাটা দাও (আগের account-এর উত্তর paste করো)।"); return; }
+    const prefix = RELAY_STYLES.find(([k]) => k === relay.style)?.[1] || "";
+    const sent = prefix + relay.text;
+    const step: ChainStep = { from: relay.from ? accName(relay.from) : "আমি", to: accName(to.id), sent, answer: relay.answer, ts: Date.now() };
+    if (relay.chainId) setChains((p) => p.map((c) => c.id === relay.chainId ? { ...c, steps: [...c.steps, step] } : c));
+    else { const c: Chain = { id: uid(), title: relay.text.slice(0, 48), steps: [step], ts: Date.now() }; setChains((p) => [c, ...p]); setRelay({ ...relay, chainId: c.id }); }
+    await copyOpen(to, sent, `Relay copy হয়েছে — ${accName(to.id)} খুলছি, paste করে পাঠাও। উত্তর পেলে নিচে paste করে chain-এ যোগ করো।`);
+  }
+  function saveRelayAnswer() {
+    if (!relay.answer.trim()) { setMsg("উত্তরটা paste করো।"); return; }
+    setChains((p) => p.map((c) => c.id === relay.chainId
+      ? { ...c, steps: c.steps.map((st, i) => i === c.steps.length - 1 ? { ...st, answer: relay.answer } : st) } : c));
+    setBoard((p) => [{ id: uid(), text: relay.answer, source: relay.to ? accName(relay.to) : "Relay", ts: Date.now() }, ...p]);
+    setMsg("উত্তর chain + shared board-এ save হয়েছে। এবার এটাই পরের account-এ relay করতে পারো।");
+  }
+  function debateFollowup() {
+    const parts = Object.entries(debate.answers).filter(([, v]) => v.trim())
+      .map(([id, v]) => `--- ${accName(id)}-এর উত্তর ---\n${v}`).join("\n\n");
+    return `একই প্রশ্নে কয়েকটা AI আলাদা উত্তর দিয়েছে। প্রশ্ন: ${debate.q}\n\n${parts}\n\nএবার তুমি বলো: (১) কোথায় কোথায় মতের অমিল আছে, (২) কোনটা বেশি সঠিক আর কেন, (৩) শেষে একটা চূড়ান্ত, সেরা উত্তর দাও।`;
+  }
+  function exportData() {
+    const blob = new Blob([JSON.stringify({ app: "AI Adda", version: 2, accounts, templates, board, chains }, null, 2)], { type: "application/json" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "ai-adda-backup.json"; a.click();
+    setMsg("Backup download হয়েছে (শুধু account-এর নাম/তালিকা — login session বা password নয়)।");
+  }
+  function importData(file: File) {
+    file.text().then((t) => {
+      try {
+        const d = JSON.parse(t);
+        if (Array.isArray(d.accounts)) setAccounts(d.accounts);
+        if (Array.isArray(d.templates)) setTemplates(d.templates);
+        if (Array.isArray(d.board)) setBoard(d.board);
+        if (Array.isArray(d.chains)) setChains(d.chains);
+        setMsg("Import হয়েছে।");
+      } catch { setMsg("File-টা পড়া যায়নি — AI Adda backup file কিনা দেখো।"); }
+    });
+  }
+  async function unlock() {
+    if ((await sha256(pinInput)) === localStorage.getItem(LS.pin)) { setLocked(false); setPinInput(""); }
+    else setMsg("ভুল PIN।");
+  }
+
+  if (locked) return (
+    <main className="lock">
+      <div className="logo big">◉</div>
+      <h1>AI Adda</h1><p>সব AI, এক আড্ডায়</p>
+      <input type="password" inputMode="numeric" placeholder="PIN দাও" value={pinInput} autoFocus
+        onChange={(e) => setPinInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && unlock()} />
+      <button className="primary" onClick={unlock}>Unlock</button>
+      {msg && <p className="msg">{msg}</p>}
+    </main>
+  );
+
+  return (
+    <main>
+      <header>
+        <div className="logo">◉</div>
+        <div className="grow">
+          <h1>AI Adda</h1>
+          <p>সব AI, এক আড্ডায় — session শুধু তোমার device-এ, কোনো server/telemetry নেই।</p>
+        </div>
+        <select value={theme} onChange={(e) => setTheme(e.target.value)} title="Theme">
+          <option value="auto">🌗 Auto</option><option value="dark">🌙 Dark</option><option value="light">☀️ Light</option>
+        </select>
+      </header>
+
+      <nav className="tabs">
+        {([["accounts", "👥 Accounts"], ["relay", "🔗 আড্ডা Relay"], ["broadcast", "📡 Broadcast"], ["templates", "📝 Templates"], ["settings", "⚙️ Settings"]] as const).map(([k, label]) => (
+          <button key={k} className={tab === k ? "tab on" : "tab"} onClick={() => setTab(k)}>{label}</button>
+        ))}
+      </nav>
+      {msg && <p className="msg">{msg}</p>}
+
+      {tab === "accounts" && <>
+        <section className="card">
+          <h2>➕ নতুন account</h2>
+          <div className="row">
+            <input placeholder="নাম (যেমন: Muse 1, কাজের ChatGPT)" value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            <select value={form.provider} onChange={(e) => setForm({ ...form, provider: e.target.value })}>
+              {PROVIDERS.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+            <select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+              {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+            </select>
+            <button className="primary" onClick={addAccount}>যোগ করো</button>
+          </div>
+          <div className="row">
+            <input placeholder="Note (ঐচ্ছিক — কোন কাজে ব্যবহার করো)" value={form.note}
+              onChange={(e) => setForm({ ...form, note: e.target.value })} />
+            <input placeholder="Proxy (ঐচ্ছিক, শুধু note হিসেবে থাকে)" value={form.proxy}
+              onChange={(e) => setForm({ ...form, proxy: e.target.value })} />
+            <input placeholder="Timezone (ঐচ্ছিক)" value={form.timezone}
+              onChange={(e) => setForm({ ...form, timezone: e.target.value })} />
+          </div>
+          <small>Login হবে provider-এর নিজের page-এ — এই app password দেখে না। যত খুশি account, কোনো limit নেই।</small>
+        </section>
+
+        {!!recent.length && <div className="row"><strong>🕘 Recent:</strong>
+          {recent.map((a) => <button key={a.id} className="chip" onClick={() => openAccount(a)}>{providerOf(a).name} · {a.name}</button>)}
+        </div>}
+
+        <div className="row">
+          <input ref={searchRef} placeholder="🔍 খুঁজো… (Ctrl+K)" value={search} onChange={(e) => setSearch(e.target.value)} />
+          {["All", "★", ...CATEGORIES, ...PROVIDERS.map((p) => p.id)].map((f) => (
+            <button key={f} className={filter === f ? "chip on" : "chip"} onClick={() => setFilter(f)}>
+              {PROVIDERS.find((p) => p.id === f)?.name || f}
+            </button>
+          ))}
+        </div>
+
+        <section className="grid">
+          {visible.map((a) => (
+            <article key={a.id} className="account">
+              <div className="badge" style={{ background: providerOf(a).grad }}>{providerOf(a).name[0]}</div>
+              <div className="grow">
+                <strong>{a.name}</strong>
+                <small>{providerOf(a).name} · {a.category}{a.uses ? ` · ${a.uses} বার খোলা` : ""}</small>
+                {a.note && <small>📝 {a.note}</small>}
+              </div>
+              <button className="icon" title="Favorite" onClick={() =>
+                setAccounts((p) => p.map((x) => x.id === a.id ? { ...x, favorite: !x.favorite } : x))}>
+                {a.favorite ? "★" : "☆"}</button>
+              <label title="Broadcast/compare-এর জন্য select">
+                <input type="checkbox" checked={selected.has(a.id)} onChange={(e) => {
+                  const s = new Set(selected); e.target.checked ? s.add(a.id) : s.delete(a.id); setSelected(s);
+                }} /></label>
+              <button className="primary" onClick={() => openAccount(a)}>Open</button>
+              <button className="icon danger" title="মুছে ফেলো" onClick={() => {
+                if (confirm(`"${a.name}" মুছে ফেলবে?`)) setAccounts((p) => p.filter((x) => x.id !== a.id));
+              }}>🗑</button>
+            </article>
+          ))}
+          {!visible.length && <div className="empty">
+            <div className="logo big">◉</div>
+            <p><strong>আড্ডা এখনো ফাঁকা!</strong></p>
+            <p>উপরে থেকে প্রথম account যোগ করো — Muse, ChatGPT, Claude, Gemini… যত খুশি।</p>
+          </div>}
+        </section>
+      </>}
+
+      {tab === "relay" && <>
+        <section className="card">
+          <h2>🔗 Account → Account Relay</h2>
+          <p><small>এক account-এর উত্তর আরেক account-কে দাও — যাচাই, উন্নত, অনুবাদ বা এগিয়ে নিতে। App লেখাটা copy করে পরের account খুলে দেবে, তুমি paste করে পাঠাবে। এভাবেই A → B → C chain তৈরি হয়।</small></p>
+          <div className="row">
+            <select value={relay.from} onChange={(e) => setRelay({ ...relay, from: e.target.value })}>
+              <option value="">কার উত্তর? (ঐচ্ছিক)</option>
+              {accounts.map((a) => <option key={a.id} value={a.id}>{accName(a.id)}</option>)}
+            </select>
+            <span>➡️</span>
+            <select value={relay.to} onChange={(e) => setRelay({ ...relay, to: e.target.value })}>
+              <option value="">কাকে পাঠাবে?</option>
+              {accounts.map((a) => <option key={a.id} value={a.id}>{accName(a.id)}</option>)}
+            </select>
+            <select value={relay.style} onChange={(e) => setRelay({ ...relay, style: e.target.value })}>
+              <option value="review">যাচাই + ঠিক করো</option><option value="improve">আরও ভালো করো</option>
+              <option value="summarize">সারাংশ</option><option value="translate">বাংলায় অনুবাদ</option>
+              <option value="continue">এগিয়ে যাও</option><option value="raw">হুবহু পাঠাও</option>
+            </select>
+            <select value={relay.chainId} onChange={(e) => setRelay({ ...relay, chainId: e.target.value })}>
+              <option value="">নতুন chain</option>
+              {chains.map((c) => <option key={c.id} value={c.id}>Chain: {c.title}…</option>)}
+            </select>
+          </div>
+          <textarea rows={4} placeholder="আগের account-এর উত্তর / লেখাটা এখানে paste করো…" value={relay.text}
+            onChange={(e) => setRelay({ ...relay, text: e.target.value })} />
+          <div className="row"><button className="primary" onClick={doRelay}>Copy করে পরের account খোলো ➡️</button></div>
+          <textarea rows={3} placeholder="পরের account-এর উত্তর পেলে এখানে paste করো…" value={relay.answer}
+            onChange={(e) => setRelay({ ...relay, answer: e.target.value })} />
+          <div className="row">
+            <button onClick={saveRelayAnswer}>💾 উত্তর chain + board-এ save করো</button>
+            <button onClick={() => setRelay({ ...relay, from: relay.to, to: "", text: relay.answer, answer: "" })}>🔁 এই উত্তরটাই পরের ধাপে নাও</button>
+          </div>
+          {!!chains.length && <div>
+            <h3>⛓️ Chain history</h3>
+            {chains.slice(0, 8).map((c) => (
+              <details key={c.id} className="chain">
+                <summary>{c.steps.map((st) => st.from).join(" → ")} → {c.steps[c.steps.length - 1]?.to} · {c.steps.length} ধাপ · {new Date(c.ts).toLocaleString()}</summary>
+                {c.steps.map((st, i) => <div key={i} className="step">
+                  <strong>{st.from} ➡️ {st.to}</strong>
+                  <small className="pre">{st.sent.slice(0, 400)}{st.sent.length > 400 ? "…" : ""}</small>
+                  {st.answer && <small className="pre">↩️ {st.answer.slice(0, 400)}{st.answer.length > 400 ? "…" : ""}</small>}
+                </div>)}
+                <button className="icon danger" onClick={() => setChains((p) => p.filter((x) => x.id !== c.id))}>🗑 chain মুছো</button>
+              </details>
+            ))}
+          </div>}
+        </section>
+
+        <section className="card">
+          <h2>🙋 Ask-all + Compare board</h2>
+          <p><small>Accounts tab-এ checkbox দিয়ে account select করো (এখন {selected.size}টা)। একে একে খুলে প্রশ্নটা paste করো, উত্তরগুলো এখানে paste করলেই পাশাপাশি compare board তৈরি।</small></p>
+          <textarea rows={3} placeholder="সবার জন্য একই প্রশ্ন…" value={askQ} onChange={(e) => setAskQ(e.target.value)} />
+          <div className="grid">
+            {accounts.filter((a) => selected.has(a.id)).map((a) => (
+              <article key={a.id} className="account col">
+                <strong>{accName(a.id)}</strong>
+                <button className="primary" onClick={() => askQ.trim()
+                  ? copyOpen(a, askQ, `প্রশ্ন copy হয়েছে — ${accName(a.id)} খুলছি, paste করে পাঠাও।`)
+                  : setMsg("আগে প্রশ্নটা লেখো।")}>প্রশ্ন copy করে খোলো</button>
+                <textarea rows={5} placeholder="এই account-এর উত্তর paste করো…"
+                  value={askAnswers[a.id] || ""} onChange={(e) => setAskAnswers({ ...askAnswers, [a.id]: e.target.value })} />
+                <button onClick={() => { if (askAnswers[a.id]?.trim()) { setBoard((p) => [{ id: uid(), text: askAnswers[a.id], source: accName(a.id), ts: Date.now() }, ...p]); setMsg("Board-এ save হয়েছে।"); } }}>📌 Board-এ রাখো</button>
+              </article>
+            ))}
+          </div>
+          {!selected.size && <p><small>কোনো account select করা নেই — Accounts tab থেকে checkbox দাও।</small></p>}
+        </section>
+
+        <section className="card">
+          <h2>⚖️ Debate / Roundtable</h2>
+          <p><small>একই প্রশ্নে select করা account-গুলোর উত্তর নাও, তারপর অমিলসহ follow-up prompt বানিয়ে আবার প্রত্যেককে পাঠাও — AI-রা একে অপরের উত্তর বিচার করবে।</small></p>
+          <textarea rows={2} placeholder="Debate-এর প্রশ্ন…" value={debate.q}
+            onChange={(e) => setDebate({ ...debate, q: e.target.value })} />
+          <div className="grid">
+            {accounts.filter((a) => selected.has(a.id)).map((a) => (
+              <article key={a.id} className="account col">
+                <strong>{accName(a.id)}</strong>
+                <button onClick={() => debate.q.trim()
+                  ? copyOpen(a, debate.q, `প্রশ্ন copy হয়েছে — ${accName(a.id)} খুলছি।`)
+                  : setMsg("আগে প্রশ্নটা লেখো।")}>প্রশ্ন পাঠাও</button>
+                <textarea rows={4} placeholder="উত্তর paste করো…" value={debate.answers[a.id] || ""}
+                  onChange={(e) => setDebate({ ...debate, answers: { ...debate.answers, [a.id]: e.target.value } })} />
+                <button className="primary" onClick={() => copyOpen(a, debateFollowup(), `Debate follow-up copy হয়েছে — ${accName(a.id)} খুলছি, paste করে পাঠাও।`)}>
+                  🔁 অমিলসহ follow-up পাঠাও</button>
+              </article>
+            ))}
+          </div>
+          <div className="row">
+            <button onClick={async () => { await navigator.clipboard.writeText(debateFollowup()); setMsg("Debate follow-up prompt copy হয়েছে।"); }}>📋 Follow-up prompt copy করো</button>
+          </div>
+        </section>
+
+        <section className="card">
+          <h2>📌 Shared board — সবার জন্য এক জায়গা</h2>
+          <p><small>যেকোনো account-এর উত্তর/note এখানে রাখো, source tag সহ। যেকোনো সময় অন্য account-এ পাঠাতে পারো। সবকিছু শুধু তোমার device-এ।</small></p>
+          <textarea rows={3} placeholder="Note / উত্তর লেখো বা paste করো…" value={boardForm.text}
+            onChange={(e) => setBoardForm({ ...boardForm, text: e.target.value })} />
+          <div className="row">
+            <select value={boardForm.source} onChange={(e) => setBoardForm({ ...boardForm, source: e.target.value })}>
+              <option value="আমি">Source: আমি</option>
+              {accounts.map((a) => <option key={a.id} value={accName(a.id)}>Source: {accName(a.id)}</option>)}
+            </select>
+            <button className="primary" onClick={() => {
+              if (!boardForm.text.trim()) { setMsg("লেখাটা দাও।"); return; }
+              setBoard((p) => [{ id: uid(), text: boardForm.text, source: boardForm.source, ts: Date.now() }, ...p]);
+              setBoardForm({ ...boardForm, text: "" }); setMsg("Board-এ যোগ হয়েছে।");
+            }}>📌 Board-এ রাখো</button>
+          </div>
+          <div className="grid">
+            {board.map((b) => (
+              <article key={b.id} className="account col">
+                <small>📌 {b.source} · {new Date(b.ts).toLocaleString()}</small>
+                <small className="pre">{b.text.slice(0, 600)}{b.text.length > 600 ? "…" : ""}</small>
+                <div className="row">
+                  <button onClick={async () => { await navigator.clipboard.writeText(b.text); setMsg("Copy হয়েছে।"); }}>📋 Copy</button>
+                  <select defaultValue="" onChange={(e) => {
+                    const a = accounts.find((x) => x.id === e.target.value);
+                    if (a) copyOpen(a, b.text, `Board-এর লেখা copy হয়েছে — ${accName(a.id)} খুলছি, paste করো।`);
+                  }}>
+                    <option value="">কোনো account-এ পাঠাও…</option>
+                    {accounts.map((a) => <option key={a.id} value={a.id}>{accName(a.id)}</option>)}
+                  </select>
+                  <button className="icon danger" onClick={() => setBoard((p) => p.filter((x) => x.id !== b.id))}>🗑</button>
+                </div>
+              </article>
+            ))}
+          </div>
+          {!board.length && <p><small>Board এখনো ফাঁকা।</small></p>}
+        </section>
+      </>}
+
+      {tab === "broadcast" && <section className="card">
+        <h2>📡 Broadcast / Compare</h2>
+        <p><small>Accounts tab-এ checkbox দিয়ে account select করো (এখন {selected.size}টা select করা)। Prompt copy হয়ে account-গুলো খুলবে — প্রতিটায় paste করে পাঠাও।</small></p>
+        <textarea rows={5} placeholder="Prompt লেখো…" value={prompt} onChange={(e) => setPrompt(e.target.value)} />
+        <div className="row">
+          <button className="primary" onClick={broadcast}>সব select করা account-এ পাঠাও</button>
+          <button onClick={compare}>⚖️ ২টা account compare করো</button>
+          <select defaultValue="" onChange={(e) => { const t = templates.find((x) => x.id === e.target.value); if (t) setPrompt(t.text); }}>
+            <option value="">Template থেকে নাও…</option>
+            {templates.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
+          </select>
+        </div>
+      </section>}
+
+      {tab === "templates" && <>
+        <section className="card">
+          <h2>➕ নতুন template</h2>
+          <div className="row">
+            <input placeholder="Template-এর নাম" value={tplForm.title} onChange={(e) => setTplForm({ ...tplForm, title: e.target.value })} />
+          </div>
+          <textarea rows={3} placeholder="Prompt-এর লেখা…" value={tplForm.text} onChange={(e) => setTplForm({ ...tplForm, text: e.target.value })} />
+          <button className="primary" onClick={() => {
+            if (!tplForm.title.trim() || !tplForm.text.trim()) { setMsg("নাম আর লেখা দুটোই দাও।"); return; }
+            setTemplates((p) => [...p, { id: uid(), ...tplForm }]); setTplForm({ title: "", text: "" }); setMsg("Template যোগ হয়েছে।");
+          }}>যোগ করো</button>
+        </section>
+        <section className="grid">
+          {templates.map((t) => (
+            <article key={t.id} className="account col">
+              <strong>{t.title}</strong><small className="pre">{t.text}</small>
+              <div className="row">
+                <button className="primary" onClick={() => { setPrompt(t.text); setTab("broadcast"); }}>ব্যবহার করো</button>
+                <button className="icon danger" onClick={() => setTemplates((p) => p.filter((x) => x.id !== t.id))}>🗑</button>
+              </div>
+            </article>
+          ))}
+        </section>
+      </>}
+
+      {tab === "settings" && <>
+        <section className="card">
+          <h2>🔐 PIN lock</h2>
+          <div className="row">
+            <input type="password" inputMode="numeric" placeholder="নতুন PIN (কমপক্ষে ৪ সংখ্যা)" value={newPin}
+              onChange={(e) => setNewPin(e.target.value)} />
+            <button onClick={async () => {
+              if (newPin.length < 4) { setMsg("PIN কমপক্ষে ৪ সংখ্যার হতে হবে।"); return; }
+              localStorage.setItem(LS.pin, await sha256(newPin)); setNewPin(""); setMsg("PIN set হয়েছে।");
+            }}>PIN set করো</button>
+            <button onClick={() => { localStorage.removeItem(LS.pin); setMsg("PIN সরানো হয়েছে।"); }}>PIN সরাও</button>
+          </div>
+        </section>
+        <section className="card">
+          <h2>💾 Backup / Restore</h2>
+          <p><small>শুধু account-এর তালিকা, note আর template — login session/password কখনো export হয় না।</small></p>
+          <div className="row">
+            <button className="primary" onClick={exportData}>Backup download</button>
+            <button onClick={() => fileRef.current?.click()}>Backup import</button>
+            <input ref={fileRef} type="file" accept="application/json" hidden
+              onChange={(e) => e.target.files?.[0] && importData(e.target.files[0])} />
+          </div>
+        </section>
+        <section className="card">
+          <h2>⌨️ Keyboard shortcuts (desktop)</h2>
+          <p><small>Ctrl+K খোঁজা · Ctrl+1 Accounts · Ctrl+2 Broadcast · Ctrl+3 Templates · Ctrl+4 আড্ডা Relay</small></p>
+          <h2>📊 ব্যবহার</h2>
+          <p><small>মোট account {accounts.length}টা · মোট খোলা হয়েছে {accounts.reduce((s, a) => s + (a.uses || 0), 0)} বার</small></p>
+        </section>
+      </>}
+    </main>
+  );
+}

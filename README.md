@@ -1,0 +1,88 @@
+# ◉ AI Adda — সব AI, এক আড্ডায়
+
+Maruf Bhai-এর নিজের multi-account AI app — Windows + Android, একটাই codebase (Tauri 2 + React/TypeScript)।
+MusePrime/Amar AI-এর মতো, কিন্তু নিজের, local-first, zero telemetry, কোনো server নেই।
+
+**নাম ও icon:** "AI Adda" — সব AI এক আড্ডায় বসে। Icon-এ গভীর indigo পটভূমিতে রঙিন বৃত্তগুলো (প্রতিটা AI provider) একটা সাদা কেন্দ্রকে ঘিরে — আড্ডার আসর।
+
+## Features (implemented)
+
+- **Unlimited accounts** — Muse, ChatGPT, Claude, Gemini, DeepSeek, Grok, Manus, Perplexity; কোনো limit/paywall নেই
+- **Isolated session (Windows):** প্রতিটা account-এর আলাদা WebView2 data folder (`app-data/accounts/<id>`) — login মেশে না
+- **Account cards** provider-এর রঙ/gradient সহ, category tag (Work/Personal/Research/Creator/Other), note, proxy/timezone note field
+- **★ Favorite/pinned**, **🕘 Recent** quick-open, **search + filter** (Ctrl+K)
+- **📡 Broadcast:** prompt copy + select করা সব account একসাথে খোলা
+- **⚖️ Compare:** ২টা account পাশাপাশি খুলে একই prompt-এর উত্তর তুলনা
+- **📝 Prompt template library** — তৈরি Bangla template সহ, নিজের যোগ করা যায়
+- **📊 Usage counter** — কোন account কতবার খোলা হয়েছে (manual, device-এই থাকে)
+- **🔐 PIN lock** (SHA-256 hash, device-এ)
+- **🌗 Dark / Light / Auto theme**
+- **💾 Backup export/import** — শুধু account তালিকা/note/template; session/password কখনো নয়
+- **⌨️ Shortcuts:** Ctrl+K search, Ctrl+1/2/3/4 tab
+
+## 🔗 Account-to-account communication (আড্ডা Relay tab)
+
+এক account আরেক account-এর সঙ্গে "কথা" বলতে পারে — app-এর relay দিয়ে:
+
+- **🔗 Relay / Chain:** Account A-এর উত্তর paste করো, style বেছে নাও (যাচাই+ঠিক করো / আরও ভালো করো / সারাংশ / বাংলায় অনুবাদ / এগিয়ে যাও / হুবহু), app লেখাটা copy করে Account B খুলে দেবে — paste করে পাঠাও। B-এর উত্তর paste করে save করলে **A → B → C chain history** তৈরি হয়, চাইলে ওই উত্তরটাই পরের ধাপে নেওয়া যায়
+- **🙋 Ask-all + Compare board:** এক প্রশ্ন select করা সব account-কে একে একে পাঠাও, উত্তরগুলো paste করলেই পাশাপাশি compare board
+- **⚖️ Debate / Roundtable:** একই প্রশ্নে ২+ account-এর উত্তর নিয়ে app অমিলসহ follow-up prompt বানিয়ে দেয় — সেটা আবার প্রত্যেককে পাঠালে AI-রা একে অপরের উত্তর বিচার করে চূড়ান্ত উত্তর দেয়
+- **📌 Shared board:** যেকোনো account-এর উত্তর/note source tag সহ এক জায়গায়; যেকোনো সময় অন্য account-এ পাঠানো যায়। Board + chain backup export/import-এও থাকে
+
+**সৎ সীমাবদ্ধতা:** AI provider-রা নিজেরা সরাসরি একে অপরের সঙ্গে কথা বলে না। এই app **relay** করে — লেখা copy করে পরের account-এর session খুলে দেয়, তুমি paste করে পাঠাও আর উত্তরটা ফিরিয়ে paste করো। কোনো automation/scraping নেই, provider-এর terms ভাঙে এমন কিছু নেই, session/password-এ app-এর কোনো access নেই। সব history শুধু তোমার device-এ (localStorage)।
+
+## Future ideas (not yet)
+
+- Android-এ per-account WebView profile isolation (device WebView version-এর ওপর নির্ভরশীল; এখন Android-এ একই provider-এর account session share হতে পারে)
+- আসল proxy routing (এখন proxy field শুধু note), split-view একই window-তে, auto prompt paste, encrypted backup, app update checker
+
+## নিরাপত্তা / Security
+
+- Login হয় provider-এর **নিজের page-এ** webview-র ভেতরে — app password দেখে না, সংগ্রহ করে না
+- Session/cookie থাকে **শুধু তোমার device-এ**; কোনো server, telemetry, analytics নেই
+- **Login করা অবস্থায় APK/installer কাউকে দিও না** — session তোমার device-এই থাকে, কিন্তু device হাতে পেলে account খোলা পাবে; PIN lock ব্যবহার করো
+- নিজে build করা app unsigned — Windows SmartScreen / Android "unknown app" সতর্কতা আসবে, এটা স্বাভাবিক; নিজের build হলে "Run anyway / Install anyway" দাও, অন্যের পাঠানো ফাইলে দিও না
+
+## Build — সহজ পথ (GitHub Actions, PC-তে কিছু install ছাড়া)
+
+1. এই folder-টা নিজের GitHub repo-তে push করো (private repo হলেও চলবে)
+2. GitHub-এ repo → **Actions** tab → "Build Windows + Android" workflow চলবে (push-এই auto)
+3. শেষ হলে run-এর নিচে **Artifacts**: `windows-installer` (.msi/.exe) আর `android-apk` (.apk) download করো
+4. Windows: .msi install করো (বা portable .exe চালাও)। Android: .apk install করো ("Install unknown apps" অনুমতি লাগতে পারে)
+
+## Build — নিজের Windows PC-তে
+
+Prerequisites: [Node.js 22+](https://nodejs.org), [Rust](https://rustup.rs), Visual Studio Build Tools (C++ workload), WebView2 (Windows 11-এ থাকেই)।
+
+```powershell
+npm install
+npm run tauri build
+# Installer: src-tauri\target\release\bundle\msi\  (.msi) এবং nsis\ (.exe)
+# Portable:  src-tauri\target\release\ai-adda.exe
+```
+
+Android (JDK 17 + Android Studio/SDK + NDK লাগবে):
+
+```powershell
+npm install
+npm run tauri android init
+npm run tauri android build --apk
+# APK: src-tauri\gen\android\app\build\outputs\apk\
+```
+
+Dev mode: `npm run tauri dev`
+
+## Verified
+
+- Frontend (React+TypeScript) `npm run build` — সফল, কোনো error নেই (2026-12-27, Linux)
+- Windows/Android binary এই Linux environment-এ build করা যায়নি (Rust/cargo + Windows/Android toolchain নেই) — উপরের GitHub Actions workflow বা নিজের PC-তে build করতে হবে
+
+## Structure
+
+```
+src/App.tsx            — পুরো UI (accounts, আড্ডা relay/debate/board, broadcast, templates, settings, PIN)
+src/styles.css         — dark/light theme, card design
+src-tauri/src/lib.rs   — open_account command (isolated session window)
+src-tauri/tauri.conf.json — app নাম/identifier/window config
+.github/workflows/build.yml — Windows + Android auto-build
+```

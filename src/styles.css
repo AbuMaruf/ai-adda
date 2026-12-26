@@ -1,0 +1,50 @@
+:root, :root[data-theme="dark"] {
+  --bg: #0b1023; --surface: #171d38; --surface2: #1f2748; --text: #eef1ff;
+  --muted: #9aa5c7; --border: #2c3560; --accent: #7c3aed; --accent2: #c026d3; --ok: #14532d;
+}
+:root[data-theme="light"] {
+  --bg: #f4f6ff; --surface: #ffffff; --surface2: #eef1ff; --text: #171d38;
+  --muted: #5b6690; --border: #d5dbf5; --accent: #7c3aed; --accent2: #c026d3; --ok: #dcfce7;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, "Segoe UI", "Noto Sans Bengali", sans-serif; background: var(--bg); color: var(--text); transition: background .25s, color .25s; }
+main { max-width: 1020px; margin: 0 auto; padding: 22px 18px 48px; }
+header { display: flex; gap: 14px; align-items: center; }
+header h1 { margin: 0; font-size: 30px; letter-spacing: -.5px; }
+header p { color: var(--muted); margin: 2px 0 0; }
+.logo { width: 52px; height: 52px; flex: none; display: grid; place-items: center; font-size: 30px; color: #fff;
+  background: linear-gradient(135deg, #312e81, #7c3aed 55%, #c026d3); border-radius: 16px; box-shadow: 0 8px 24px rgba(124,58,237,.4); }
+.logo.big { width: 84px; height: 84px; font-size: 48px; border-radius: 24px; }
+.tabs { display: flex; gap: 6px; margin: 20px 0 6px; flex-wrap: wrap; }
+.tab { background: var(--surface); border: 1px solid var(--border); color: var(--muted); }
+.tab.on { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; border-color: transparent; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 18px; margin: 14px 0; box-shadow: 0 4px 18px rgba(0,0,0,.12); }
+.card h2 { margin: 0 0 10px; font-size: 17px; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
+input, select, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 11px; padding: 10px 12px; font-size: 15px; }
+input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); border-color: transparent; }
+textarea { width: 100%; }
+button { background: var(--surface2); color: var(--text); border: 1px solid var(--border); border-radius: 11px; padding: 10px 15px; cursor: pointer; font-size: 15px; transition: transform .08s, filter .15s; }
+button:hover { filter: brightness(1.12); } button:active { transform: scale(.97); }
+button.primary { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; border: 0; font-weight: 600; }
+button.icon { padding: 8px 10px; background: transparent; border: 0; font-size: 17px; }
+button.danger:hover { background: rgba(220,38,38,.18); }
+.chip { padding: 6px 12px; font-size: 13px; border-radius: 999px; }
+.chip.on { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; border-color: transparent; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-top: 12px; }
+.account { display: flex; gap: 11px; align-items: center; background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 14px; transition: transform .12s, box-shadow .12s; }
+.account:hover { transform: translateY(-2px); box-shadow: 0 10px 26px rgba(0,0,0,.18); }
+.account.col { flex-direction: column; align-items: stretch; }
+.badge { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; font-weight: 800; font-size: 19px; color: #fff; flex: none; }
+.grow { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.grow small, small { color: var(--muted); }
+.pre { white-space: pre-wrap; }
+.msg { background: var(--ok); padding: 11px 15px; border-radius: 12px; }
+.empty { grid-column: 1 / -1; text-align: center; padding: 44px 20px; color: var(--muted);
+  border: 2px dashed var(--border); border-radius: 18px; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.lock { min-height: 85vh; display: flex; flex-direction: column; gap: 13px; align-items: center; justify-content: center; text-align: center; }
+.lock h1 { margin: 0; font-size: 34px; } .lock p { color: var(--muted); margin: 0; }
+.chain { border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; margin: 8px 0; background: var(--bg); }
+.chain summary { cursor: pointer; font-weight: 600; }
+.step { display: flex; flex-direction: column; gap: 3px; padding: 8px 0; border-top: 1px dashed var(--border); }
+.card h3 { margin: 16px 0 6px; font-size: 15px; }
