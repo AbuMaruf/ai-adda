@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 type Provider = { id: string; name: string; url: string; color: string; grad: string };
+type DeskStatus = "duty" | "resting" | "sleeping";
 type Account = {
   id: string; name: string; provider: string; category: string;
   note?: string; favorite?: boolean; lastUsed?: number; uses?: number;
   proxy?: string; timezone?: string;
+  role?: string; status?: DeskStatus; task?: string; taskDate?: string; statusSince?: number;
 };
 type Template = { id: string; title: string; text: string };
 type BoardEntry = { id: string; text: string; source: string; ts: number };
@@ -30,7 +32,14 @@ const PROVIDERS: Provider[] = [
   { id: "manus", name: "Manus", url: "https://manus.im", color: "#f59e0b", grad: "linear-gradient(135deg,#f59e0b,#b45309)" },
   { id: "perplexity", name: "Perplexity", url: "https://www.perplexity.ai", color: "#20808d", grad: "linear-gradient(135deg,#22d3ee,#155e75)" },
 ];
-const CATEGORIES = ["Work", "Personal", "Research", "Creator", "Other"];
+const CATEGORIES = ["Work", "Video", "Personal", "Research", "Creator", "Other"];
+const ROLES = ["Chief Assistant", "Video Editor", "Graphics Intern", "Researcher", "Copywriter", "Marketing Assistant", "Developer", "Personal Assistant"];
+const STATUS_META: Record<DeskStatus, { label: string; bn: string; icon: string }> = {
+  duty: { label: "On duty", bn: "কাজে আছে", icon: "🟢" },
+  resting: { label: "Resting", bn: "বিশ্রামে", icon: "🟡" },
+  sleeping: { label: "Sleeping", bn: "ঘুমাচ্ছে", icon: "💤" },
+};
+const todayKey = () => new Date().toISOString().slice(0, 10);
 const DEFAULT_TEMPLATES: Template[] = [
   { id: "t1", title: "বাংলায় সহজ করে বোঝাও", text: "নিচের বিষয়টা একদম সহজ বাংলায়, উদাহরণ দিয়ে বোঝাও:\n" },
   { id: "t2", title: "Ad copy — 5 angle", text: "এই product-এর জন্য 5টা আলাদা angle-এ emotional ad copy লেখো, প্রতিটা 2-3 লাইন:\n" },
@@ -50,13 +59,17 @@ export default function App() {
   const [accounts, setAccounts] = useState<Account[]>(() => load(LS.accounts, []));
   const [templates, setTemplates] = useState<Template[]>(() => load(LS.templates, DEFAULT_TEMPLATES));
   const [theme, setTheme] = useState(() => localStorage.getItem(LS.theme) || "auto");
-  const [tab, setTab] = useState<"accounts" | "relay" | "broadcast" | "templates" | "settings">("accounts");
+  const [tab, setTab] = useState<"office" | "accounts" | "relay" | "broadcast" | "templates" | "settings">("office");
   const [filter, setFilter] = useState("All");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [prompt, setPrompt] = useState("");
   const [msg, setMsg] = useState("");
-  const [form, setForm] = useState({ name: "", provider: "muse", category: "Work", note: "", proxy: "", timezone: "" });
+  const [form, setForm] = useState({ name: "", provider: "muse", category: "Work", note: "", proxy: "", timezone: "", role: "Chief Assistant" });
+  const [officeFilter, setOfficeFilter] = useState("All");
+  const [deskId, setDeskId] = useState("");
+  const [taskInput, setTaskInput] = useState("");
+  const [nowTick, setNowTick] = useState(Date.now());
   const [locked, setLocked] = useState(() => !!localStorage.getItem(LS.pin));
   const [pinInput, setPinInput] = useState("");
   const [newPin, setNewPin] = useState("");
@@ -83,13 +96,31 @@ export default function App() {
   }, [theme]);
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setTab("accounts"); searchRef.current?.focus(); }
-      if ((e.ctrlKey || e.metaKey) && e.key === "1") setTab("accounts");
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setTab("office"); setTimeout(() => searchRef.current?.focus(), 50); }
+      if ((e.ctrlKey || e.metaKey) && e.key === "1") setTab("office");
       if ((e.ctrlKey || e.metaKey) && e.key === "2") setTab("broadcast");
       if ((e.ctrlKey || e.metaKey) && e.key === "3") setTab("templates");
       if ((e.ctrlKey || e.metaKey) && e.key === "4") setTab("relay");
+      if ((e.ctrlKey || e.metaKey) && e.key === "5") setTab("accounts");
     };
     addEventListener("keydown", h); return () => removeEventListener("keydown", h);
+  }, []);
+
+  // Idle desks: 30 min no activity -> Resting, 2 hours -> Sleeping (window closed to save memory).
+  useEffect(() => {
+    const check = () => {
+      setNowTick(Date.now());
+      setAccounts((prev) => prev.map((a) => {
+        const st = a.status || "resting";
+        const idle = Date.now() - Math.max(a.lastUsed || 0, a.statusSince || 0);
+        if (st === "duty" && idle > 2 * 60 * 60 * 1000) { if (isTauri()) invoke("close_account", { id: a.id }).catch(() => {}); return { ...a, status: "sleeping" as DeskStatus, statusSince: Date.now() }; }
+        if (st === "duty" && idle > 30 * 60 * 1000) return { ...a, status: "resting" as DeskStatus, statusSince: Date.now() };
+        if (st === "resting" && idle > 2 * 60 * 60 * 1000) { if (isTauri()) invoke("close_account", { id: a.id }).catch(() => {}); return { ...a, status: "sleeping" as DeskStatus, statusSince: Date.now() }; }
+        return a;
+      }));
+    };
+    const t = setInterval(check, 60 * 1000);
+    return () => clearInterval(t);
   }, []);
 
   const providerOf = (a: Account) => PROVIDERS.find((p) => p.id === a.provider) || PROVIDERS[0];
@@ -101,7 +132,7 @@ export default function App() {
   const recent = useMemo(() => [...accounts].filter((a) => a.lastUsed).sort((x, y) => (y.lastUsed || 0) - (x.lastUsed || 0)).slice(0, 5), [accounts]);
 
   async function openAccount(a: Account) {
-    setAccounts((prev) => prev.map((x) => x.id === a.id ? { ...x, lastUsed: Date.now(), uses: (x.uses || 0) + 1 } : x));
+    setAccounts((prev) => prev.map((x) => x.id === a.id ? { ...x, lastUsed: Date.now(), uses: (x.uses || 0) + 1, status: "duty" as DeskStatus, statusSince: Date.now() } : x));
     const url = providerOf(a).url;
     if (isTauri()) {
       try { await invoke("open_account", { id: a.id, title: `${providerOf(a).name} — ${a.name} · AI Adda`, url }); return; }
@@ -111,9 +142,31 @@ export default function App() {
   }
   function addAccount() {
     if (!form.name.trim()) { setMsg("Account-এর নাম দাও।"); return; }
-    setAccounts((p) => [...p, { id: uid(), ...form, name: form.name.trim() }]);
+    setAccounts((p) => [...p, { id: uid(), ...form, name: form.name.trim(), status: "resting" as DeskStatus, statusSince: Date.now(), task: "" }]);
     setForm({ ...form, name: "", note: "", proxy: "", timezone: "" });
     setMsg("Account যোগ হয়েছে। Open চাপলে provider-এর নিজের page-এ login করবে।");
+  }
+  const desk = accounts.find((a) => a.id === deskId);
+  const officeTeam = accounts.filter((a) =>
+    (officeFilter === "All" || a.category === officeFilter || (officeFilter === "Video" && a.category === "Creator")) &&
+    (a.name + a.provider + a.category + (a.role || "") + (a.task || "")).toLowerCase().includes(search.toLowerCase()));
+  const noticeNotes = accounts.filter((a) => a.task?.trim());
+  const greeting = (() => { const h = new Date(nowTick).getHours();
+    return h < 5 ? "রাত জেগে কাজ চলছে, বস 🌙" : h < 12 ? "সুপ্রভাত, বস ☀️" : h < 17 ? "শুভ দুপুর, বস 🌤️" : h < 20 ? "শুভ সন্ধ্যা, বস 🌇" : "শুভ রাত্রি, বস 🌙"; })();
+  function patchAccount(id: string, patch: Partial<Account>) {
+    setAccounts((p) => p.map((x) => x.id === id ? { ...x, ...patch } : x));
+  }
+  function setStatus(a: Account, status: DeskStatus) {
+    patchAccount(a.id, { status, statusSince: Date.now(), ...(status === "duty" ? { lastUsed: Date.now() } : {}) });
+    if (status === "sleeping" && isTauri()) invoke("close_account", { id: a.id }).catch(() => {});
+    setMsg(status === "duty" ? `${a.name} জেগে উঠেছে — On duty 🟢` : status === "resting" ? `${a.name} বিশ্রামে গেল 🟡` : `${a.name} ঘুমিয়ে পড়লো 💤 Desk window বন্ধ করে memory বাঁচানো হলো।`);
+  }
+  function openDesk(a: Account) { setDeskId(a.id); setTaskInput(a.task || ""); if ((a.status || "resting") !== "duty") setStatus(a, "duty"); }
+  function assignTask() {
+    if (!desk) return;
+    if (!taskInput.trim()) { setMsg("আগে task লেখো।"); return; }
+    patchAccount(desk.id, { task: taskInput.trim(), taskDate: todayKey(), status: "duty", statusSince: Date.now(), lastUsed: Date.now() });
+    setMsg(`📌 ${desk.name}-কে task দেওয়া হয়েছে — Notice Board-এ উঠেছে।`);
   }
   async function broadcast() {
     if (!prompt.trim()) { setMsg("আগে prompt লেখো।"); return; }
@@ -160,7 +213,7 @@ export default function App() {
     return `একই প্রশ্নে কয়েকটা AI আলাদা উত্তর দিয়েছে। প্রশ্ন: ${debate.q}\n\n${parts}\n\nএবার তুমি বলো: (১) কোথায় কোথায় মতের অমিল আছে, (২) কোনটা বেশি সঠিক আর কেন, (৩) শেষে একটা চূড়ান্ত, সেরা উত্তর দাও।`;
   }
   function exportData() {
-    const blob = new Blob([JSON.stringify({ app: "AI Adda", version: 2, accounts, templates, board, chains }, null, 2)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify({ app: "AI Adda", version: 3, accounts, templates, board, chains }, null, 2)], { type: "application/json" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "ai-adda-backup.json"; a.click();
     setMsg("Backup download হয়েছে (শুধু account-এর নাম/তালিকা — login session বা password নয়)।");
   }
@@ -206,11 +259,130 @@ export default function App() {
       </header>
 
       <nav className="tabs">
-        {([["accounts", "👥 Accounts"], ["relay", "🔗 আড্ডা Relay"], ["broadcast", "📡 Broadcast"], ["templates", "📝 Templates"], ["settings", "⚙️ Settings"]] as const).map(([k, label]) => (
+        {([["office", "🏢 Office"], ["accounts", "👥 Accounts"], ["relay", "🔗 আড্ডা Relay"], ["broadcast", "📡 Broadcast"], ["templates", "📝 Templates"], ["settings", "⚙️ Settings"]] as const).map(([k, label]) => (
           <button key={k} className={tab === k ? "tab on" : "tab"} onClick={() => setTab(k)}>{label}</button>
         ))}
       </nav>
       {msg && <p className="msg">{msg}</p>}
+
+            {tab === "office" && <div className="office">
+        <aside className="boss-cabin">
+          <div className="cabin-head">
+            <div className="logo">👑</div>
+            <div className="grow">
+              <h2>Boss Cabin</h2>
+              <small>{new Date(nowTick).toLocaleDateString("bn-BD", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</small>
+              <small>{new Date(nowTick).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</small>
+            </div>
+          </div>
+          <p className="greeting">{greeting}</p>
+          <p><small>তোমার team: {accounts.length} জন · 🟢 {accounts.filter((a) => a.status === "duty").length} কাজে · 🟡 {accounts.filter((a) => (a.status || "resting") === "resting").length} বিশ্রামে · 💤 {accounts.filter((a) => a.status === "sleeping").length} ঘুমে</small></p>
+          <input ref={searchRef} placeholder="🔍 Search team… (Ctrl+K)" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <button className="primary hire" onClick={() => setTab("accounts")}>➕ Hire Employee — নতুন account</button>
+          <div className="row">
+            {["All", "Work", "Video", "Personal"].map((f) => (
+              <button key={f} className={officeFilter === f ? "chip on" : "chip"} onClick={() => setOfficeFilter(f)}>{f}</button>
+            ))}
+          </div>
+          <div className="team-list">
+            {officeTeam.map((a, i) => (
+              <button key={a.id} className={deskId === a.id ? "team-row on" : "team-row"} onClick={() => openDesk(a)}>
+                <span className="badge sm" style={{ background: providerOf(a).grad }}>{a.name[0]?.toUpperCase()}</span>
+                <span className="grow"><strong>{a.name}</strong>
+                  <small>{a.role || "Team member"} · {providerOf(a).name}</small>
+                  <small>{STATUS_META[a.status || "resting"].icon} {STATUS_META[a.status || "resting"].label}{a.task ? ` · 📌 ${a.task}` : " · No task yet"}</small>
+                </span>
+                <small>Ctrl+{i + 1}</small>
+              </button>
+            ))}
+            {!officeTeam.length && <p><small>Team এখনো ফাঁকা — Hire Employee দিয়ে প্রথমজনকে নাও।</small></p>}
+          </div>
+        </aside>
+
+        <section className="floor">
+          <div className="floor-head">
+            <h2>🏢 Office Floor</h2>
+            <small>{accounts.filter((a) => a.status === "duty").length} জন কাজে — desk-এ click করলেই জেগে উঠবে</small>
+          </div>
+
+          <div className="notice-board">
+            <h3>📌 Notice Board — আজকের কাজ</h3>
+            <div className="notes">
+              {noticeNotes.map((a, i) => (
+                <button key={a.id} className={`note n${i % 4}`} onClick={() => openDesk(a)}>
+                  <strong>{a.name}</strong>
+                  <span>{a.task}</span>
+                  <small>{a.taskDate === todayKey() ? "আজকের task" : a.taskDate || ""} · {STATUS_META[a.status || "resting"].label} — click করে desk-এ যাও</small>
+                </button>
+              ))}
+              {!noticeNotes.length && <p className="note-empty">আজ কারো task নেই। Desk বেছে নিচে task assign করো — এখানে note উঠবে।</p>}
+            </div>
+          </div>
+
+          <div className="desks">
+            {officeTeam.map((a) => {
+              const st = a.status || "resting";
+              return (
+                <article key={a.id} className={`desk ${st} ${deskId === a.id ? "selected" : ""}`} onClick={() => openDesk(a)}>
+                  <div className="desk-top">
+                    <span className="avatar" style={{ background: providerOf(a).grad }}>{a.name[0]?.toUpperCase()}
+                      {st === "sleeping" && <em className="zzz">z z</em>}</span>
+                    <span className={`status-pill ${st}`}>{STATUS_META[st].icon} {STATUS_META[st].label}</span>
+                  </div>
+                  <strong>{a.name}</strong>
+                  <small>{a.role || "Team member"} · {providerOf(a).name} · {a.category}</small>
+                  <div className="monitor"><span>{st === "sleeping" ? "💤 ঘুমাচ্ছে — click করে জাগাও" : st === "resting" ? "☕ বিশ্রামে আছে" : a.task ? `📌 ${a.task}` : "🖥️ কাজের জন্য তৈরি"}</span></div>
+                  <small>{a.task ? `Task: ${a.task}` : "No task assigned yet"}</small>
+                  <div className="row desk-actions">
+                    <button className="primary" onClick={(e) => { e.stopPropagation(); openDesk(a); openAccount(a); }}>🪑 Desk খোলো</button>
+                    {st !== "duty" && <button onClick={(e) => { e.stopPropagation(); setStatus(a, "duty"); }}>⏰ Wake</button>}
+                    {st === "duty" && <button onClick={(e) => { e.stopPropagation(); setStatus(a, "resting"); }}>☕ Break</button>}
+                  </div>
+                </article>
+              );
+            })}
+            {!officeTeam.length && <div className="empty">
+              <div className="logo big">🏢</div>
+              <p><strong>Office এখনো ফাঁকা!</strong></p>
+              <p>Hire Employee দিয়ে প্রথম AI-কে desk দাও — role, status আর task সব এখান থেকে চলবে।</p>
+            </div>}
+          </div>
+
+          {desk && <section className="card desk-view">
+            <div className="row">
+              <span className="badge" style={{ background: providerOf(desk).grad }}>{desk.name[0]?.toUpperCase()}</span>
+              <div className="grow">
+                <strong>{desk.name}-এর Desk</strong>
+                <small>{desk.role || "Team member"} · {providerOf(desk).name} · {STATUS_META[desk.status || "resting"].icon} {STATUS_META[desk.status || "resting"].label} — {STATUS_META[desk.status || "resting"].bn}</small>
+              </div>
+              <button onClick={() => setDeskId("")}>✕</button>
+            </div>
+            <div className="row">
+              <input list="role-list" placeholder="Role (যেমন: Video Editor)" value={desk.role || ""}
+                onChange={(e) => patchAccount(desk.id, { role: e.target.value })} />
+              <datalist id="role-list">{ROLES.map((r) => <option key={r} value={r} />)}</datalist>
+              <select value={desk.category} onChange={(e) => patchAccount(desk.id, { category: e.target.value })}>
+                {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+              </select>
+            </div>
+            <div className="row">
+              <input className="grow-input" placeholder="আজকের task লেখো… (যেমন: Valentine ad copy বানাও)" value={taskInput}
+                onChange={(e) => setTaskInput(e.target.value)} onKeyDown={(e) => e.key === "Enter" && assignTask()} />
+              <button className="primary" onClick={assignTask}>📌 Assign Task</button>
+            </div>
+            {desk.task && <p><small>চলতি task: <strong>{desk.task}</strong>{desk.taskDate ? ` (${desk.taskDate})` : ""}</small></p>}
+            <div className="row">
+              <button className="primary" onClick={() => openAccount(desk)}>🪑 Desk-এ বসো (session খোলো)</button>
+              <button onClick={() => { patchAccount(desk.id, { task: "", taskDate: "", status: "resting", statusSince: Date.now() }); setTaskInput(""); setMsg(`✅ ${desk.name}-এর task শেষ — বিশ্রামে গেল।`); }}>✅ Done</button>
+              <button onClick={() => setStatus(desk, "resting")}>☕ Break / Rest</button>
+              {(desk.status || "resting") !== "sleeping"
+                ? <button onClick={() => setStatus(desk, "sleeping")}>💤 Sleep (window বন্ধ)</button>
+                : <button onClick={() => setStatus(desk, "duty")}>⏰ Wake up</button>}
+            </div>
+            <small>Idle থাকলে ৩০ মিনিটে Resting, ২ ঘণ্টায় Sleeping হয়ে desk window বন্ধ হয়ে memory বাঁচে। এক click-এই আবার জাগে।</small>
+          </section>}
+        </section>
+      </div>}
 
       {tab === "accounts" && <>
         <section className="card">
@@ -227,6 +399,9 @@ export default function App() {
             <button className="primary" onClick={addAccount}>যোগ করো</button>
           </div>
           <div className="row">
+            <input list="role-list" placeholder="Office role (যেমন: Chief Assistant)" value={form.role}
+              onChange={(e) => setForm({ ...form, role: e.target.value })} />
+            <datalist id="role-list">{ROLES.map((r) => <option key={r} value={r} />)}</datalist>
             <input placeholder="Note (ঐচ্ছিক — কোন কাজে ব্যবহার করো)" value={form.note}
               onChange={(e) => setForm({ ...form, note: e.target.value })} />
             <input placeholder="Proxy (ঐচ্ছিক, শুধু note হিসেবে থাকে)" value={form.proxy}
@@ -476,7 +651,7 @@ export default function App() {
         </section>
         <section className="card">
           <h2>⌨️ Keyboard shortcuts (desktop)</h2>
-          <p><small>Ctrl+K খোঁজা · Ctrl+1 Accounts · Ctrl+2 Broadcast · Ctrl+3 Templates · Ctrl+4 আড্ডা Relay</small></p>
+          <p><small>Ctrl+K team খোঁজা · Ctrl+1 Office · Ctrl+2 Broadcast · Ctrl+3 Templates · Ctrl+4 আড্ডা Relay · Ctrl+5 Accounts</small></p>
           <h2>📊 ব্যবহার</h2>
           <p><small>মোট account {accounts.length}টা · মোট খোলা হয়েছে {accounts.reduce((s, a) => s + (a.uses || 0), 0)} বার</small></p>
         </section>

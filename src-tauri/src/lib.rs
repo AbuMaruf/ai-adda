@@ -35,10 +35,22 @@ fn open_account(app: tauri::AppHandle, id: String, title: String, url: String) -
     Ok(())
 }
 
+/// Close one account's desk window (sleeping desk) to free memory.
+/// The isolated session data directory stays on disk, so waking the
+/// desk reopens the same signed-in session.
+#[tauri::command]
+fn close_account(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let label = format!("acct-{id}");
+    if let Some(win) = app.get_webview_window(&label) {
+        win.close().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![open_account])
+        .invoke_handler(tauri::generate_handler![open_account, close_account])
         .run(tauri::generate_context!())
         .expect("error while running AI Adda");
 }

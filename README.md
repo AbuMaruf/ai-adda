@@ -9,7 +9,7 @@ MusePrime/Amar AI-এর মতো, কিন্তু নিজের, local-fi
 
 - **Unlimited accounts** — Muse, ChatGPT, Claude, Gemini, DeepSeek, Grok, Manus, Perplexity; কোনো limit/paywall নেই
 - **Isolated session (Windows):** প্রতিটা account-এর আলাদা WebView2 data folder (`app-data/accounts/<id>`) — login মেশে না
-- **Account cards** provider-এর রঙ/gradient সহ, category tag (Work/Personal/Research/Creator/Other), note, proxy/timezone note field
+- **Account cards** provider-এর রঙ/gradient সহ, category tag (Work/Video/Personal/Research/Creator/Other), note, proxy/timezone note field
 - **★ Favorite/pinned**, **🕘 Recent** quick-open, **search + filter** (Ctrl+K)
 - **📡 Broadcast:** prompt copy + select করা সব account একসাথে খোলা
 - **⚖️ Compare:** ২টা account পাশাপাশি খুলে একই prompt-এর উত্তর তুলনা
@@ -18,7 +18,19 @@ MusePrime/Amar AI-এর মতো, কিন্তু নিজের, local-fi
 - **🔐 PIN lock** (SHA-256 hash, device-এ)
 - **🌗 Dark / Light / Auto theme**
 - **💾 Backup export/import** — শুধু account তালিকা/note/template; session/password কখনো নয়
-- **⌨️ Shortcuts:** Ctrl+K search, Ctrl+1/2/3/4 tab
+- **⌨️ Shortcuts:** Ctrl+K team search, Ctrl+1 Office, Ctrl+2 Broadcast, Ctrl+3 Templates, Ctrl+4 Relay, Ctrl+5 Accounts
+
+
+## 🏢 Office mode (নতুন — v0.2.0)
+
+AI account-গুলো এখন তোমার **team**: প্রত্যেকে একজন employee, নিজের desk, role, status আর task নিয়ে। তুমি Boss Cabin থেকে পুরো office চালাও। (ধারণাটা community-তে দেখা office-style multi-AI app থেকে অনুপ্রাণিত, কিন্তু code/design সম্পূর্ণ নিজের — কারো code/asset/branding নেওয়া হয়নি।)
+
+- **🏢 Office Floor:** প্রতিটা account = একটা desk card — avatar, নাম, provider, role (Chief Assistant / Video Editor / Graphics Intern / নিজের লেখা custom role), category, status আর চলতি task
+- **📌 Notice Board:** আজকের সব task sticky note হয়ে বোর্ডে — note-এ click করলেই সেই employee-র desk খোলে
+- **👑 Boss Cabin panel:** সময় অনুযায়ী greeting, তারিখ, team summary (কে কাজে/বিশ্রামে/ঘুমে), Search team (Ctrl+K), **Hire Employee** (= নতুন account), filter All / Work / Video / Personal
+- **🪑 Desk view:** desk বেছে **Assign Task**, **Done**, **Break/Rest**, **Sleep/Wake**, role/category বদলানো, আর এক click-এ সেই account-এর session খোলা
+- **💤 Idle sleep:** ৩০ মিনিট idle থাকলে desk **Resting**, ২ ঘণ্টা idle থাকলে **Sleeping** — তখন desk window বন্ধ করে memory বাঁচানো হয় (Windows-এ সত্যিই WebView window close হয়; session data disk-এ থাকে, তাই জাগালে একই login ফিরে আসে)। Android-এ window বন্ধ করা device-নির্ভর, সেখানে status-টাই মূলত visual। এক click-এই desk জেগে **On duty** হয়
+- Role/task/status backup export/import-এও থাকে (**backup version 3**); পুরোনো backup import করলেও চলবে
 
 ## 🔗 Account-to-account communication (আড্ডা Relay tab)
 
