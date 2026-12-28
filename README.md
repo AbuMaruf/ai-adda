@@ -9,7 +9,7 @@ MusePrime/Amar AI-এর মতো, কিন্তু নিজের, local-fi
 
 - **Unlimited accounts** — Muse, ChatGPT, Claude, Gemini, DeepSeek, Grok, Manus, Perplexity; কোনো limit/paywall নেই
 - **Isolated session (Windows):** প্রতিটা account-এর আলাদা WebView2 data folder (`app-data/accounts/<id>`) — login মেশে না
-- **Account cards** provider-এর রঙ/gradient সহ, category tag (Work/Video/Personal/Research/Creator/Other), note, proxy/timezone note field
+- **Account cards** provider-এর রঙ/gradient সহ, category tag (Work/Video/Personal/Research/Creator/Other), note, timezone note field, 🌐 Proxy Pool assignment
 - **★ Favorite/pinned**, **🕘 Recent** quick-open, **search + filter** (Ctrl+K)
 - **📡 Broadcast:** prompt copy + select করা সব account একসাথে খোলা
 - **⚖️ Compare:** ২টা account পাশাপাশি খুলে একই prompt-এর উত্তর তুলনা
@@ -18,7 +18,7 @@ MusePrime/Amar AI-এর মতো, কিন্তু নিজের, local-fi
 - **🔐 PIN lock** (SHA-256 hash, device-এ)
 - **🌗 Dark / Light / Auto theme**
 - **💾 Backup export/import** — শুধু account তালিকা/note/template; session/password কখনো নয়
-- **⌨️ Shortcuts:** Ctrl+K team search, Ctrl+1 Office, Ctrl+2 Broadcast, Ctrl+3 Templates, Ctrl+4 Relay, Ctrl+5 Accounts
+- **⌨️ Shortcuts:** Ctrl+K team search, Ctrl+1 Office, Ctrl+2 Broadcast, Ctrl+3 Templates, Ctrl+4 Relay, Ctrl+5 Accounts, Ctrl+6 Proxy Pools
 
 
 ## 🏢 Office mode (নতুন — v0.2.0)
@@ -43,10 +43,21 @@ AI account-গুলো এখন তোমার **team**: প্রত্য�
 
 **সৎ সীমাবদ্ধতা:** AI provider-রা নিজেরা সরাসরি একে অপরের সঙ্গে কথা বলে না। এই app **relay** করে — লেখা copy করে পরের account-এর session খুলে দেয়, তুমি paste করে পাঠাও আর উত্তরটা ফিরিয়ে paste করো। কোনো automation/scraping নেই, provider-এর terms ভাঙে এমন কিছু নেই, session/password-এ app-এর কোনো access নেই। সব history শুধু তোমার device-এ (localStorage)।
 
+## 🌐 Proxy Pools (নতুন — v0.3.0)
+
+একটা paid proxy অনেক account-এ share করা — যেমন ৭টা Muse account এক US proxy-তে। (ধারণাটা community video থেকে অনুপ্রাণিত, code সম্পূর্ণ নিজের।)
+
+- **🌐 Proxy Pools tab (Ctrl+6):** pool-এর নাম + proxy line দাও — `socks5://user:pass@host:port` বা `http://user:pass@host:port` (bonus: `host:port:user:pass`-ও চলে)। Format যাচাই হয়ে password **masked** (••••••) দেখায়
+- **🧪 Test button:** আসলেই proxy-তে connect করে যাচাই করে — HTTP-তে CONNECT, SOCKS5-এ login + CONNECT। **Error 407 = proxy username/password ভুল বা মেয়াদ শেষ** — provider-এর dashboard থেকে সঠিক login নাও
+- **Account link:** checkbox দিয়ে একে একে, বা "সবাইকে link করো" এক click-এ। Pool-এর নাম sidebar team list, desk card আর account card-এ দেখায়। নতুন account যোগের সময় আর desk view থেকেও pool বেছে দেওয়া যায়
+- **Windows:** linked account-এর window ওই proxy দিয়ে খোলে (`proxy_url`, প্রতি window আলাদা)। **সৎ সীমা:** WebView2 proxy password নেয় না, শুধু host:port পায় — password-ওয়ালা proxy হলে window-তে login prompt আসতে পারে বা 407 দেখাতে পারে; তখন হাতে login দাও অথবা provider-এর IP-whitelist ব্যবহার করো। Proxy বদলালে খোলা window Sleep করে আবার খোলো
+- **Android:** assignment save থাকে, কিন্তু Android WebView-তে per-window proxy API নেই বলে phone-এ proxy প্রয়োগ হয় না (direct চলবে) — Test button phone-এও কাজ করে
+- **নিরাপত্তা:** proxy password শুধু নিজের device-এ (localStorage), UI-তে masked, **backup export-এ থাকে না** (backup v4 — import-এর পর password আবার দিতে হবে, pool card-এর Update ঘরে), log/commit-এ কখনো নয়। **Proxy line কাউকে share করো না** — share করলে অন্যরা তোমার paid proxy ব্যবহার করবে
+
 ## Future ideas (not yet)
 
 - Android-এ per-account WebView profile isolation (device WebView version-এর ওপর নির্ভরশীল; এখন Android-এ একই provider-এর account session share হতে পারে)
-- আসল proxy routing (এখন proxy field শুধু note), split-view একই window-তে, auto prompt paste, encrypted backup, app update checker
+- Android-এ আসল proxy routing (WebView সীমাবদ্ধতা), split-view একই window-তে, auto prompt paste, encrypted backup, app update checker
 
 ## নিরাপত্তা / Security
 

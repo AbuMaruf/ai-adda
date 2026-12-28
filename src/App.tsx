@@ -8,7 +8,34 @@ type Account = {
   note?: string; favorite?: boolean; lastUsed?: number; uses?: number;
   proxy?: string; timezone?: string;
   role?: string; status?: DeskStatus; task?: string; taskDate?: string; statusSince?: number;
+  poolId?: string;
 };
+type ProxyParts = { scheme: "http" | "socks5"; username: string; password: string; host: string; port: number };
+type ProxyPool = { id: string; name: string; proxy: ProxyParts; lastTest?: string; lastTestOk?: boolean; lastTestAt?: number };
+function parseProxyLine(line: string): ProxyParts | null {
+  const t = line.trim();
+  if (!t) return null;
+  try {
+    const u = new URL(t);
+    if (u.protocol !== "http:" && u.protocol !== "socks5:") return null;
+    const port = Number(u.port);
+    if (!u.hostname || !port || port < 1 || port > 65535) return null;
+    return { scheme: u.protocol.slice(0, -1) as "http" | "socks5",
+      username: decodeURIComponent(u.username), password: decodeURIComponent(u.password),
+      host: u.hostname, port };
+  } catch { /* try host:port:user:pass below */ }
+  const parts = t.split(":");
+  if (parts.length >= 4) {
+    const port = Number(parts[1]);
+    if (parts[0] && port >= 1 && port <= 65535)
+      return { scheme: "http", host: parts[0], port, username: parts[2], password: parts.slice(3).join(":") };
+  }
+  return null;
+}
+const proxyUrlOf = (px: ProxyParts) =>
+  `${px.scheme}://${px.username ? `${encodeURIComponent(px.username)}${px.password ? `:${encodeURIComponent(px.password)}` : ""}@` : ""}${px.host}:${px.port}`;
+const maskedProxy = (px: ProxyParts) =>
+  `${px.scheme}://${px.username ? `${px.username}:••••••@` : ""}${px.host}:${px.port}`;
 type Template = { id: string; title: string; text: string };
 type BoardEntry = { id: string; text: string; source: string; ts: number };
 type ChainStep = { from: string; to: string; sent: string; answer: string; ts: number };
@@ -46,7 +73,7 @@ const DEFAULT_TEMPLATES: Template[] = [
   { id: "t3", title: "সারাংশ + action", text: "নিচের লেখাটার সারাংশ দাও, তারপর করণীয় কাজগুলো bullet-এ সাজাও:\n" },
   { id: "t4", title: "ভুল ধরে ঠিক করো", text: "নিচের লেখাটা যাচাই করে ভুলগুলো ধরে, ঠিক করে আবার লিখে দাও:\n" },
 ];
-const LS = { accounts: "aiadda.accounts.v1", pin: "aiadda.pinHash.v1", theme: "aiadda.theme", templates: "aiadda.templates.v1", board: "aiadda.board.v1", chains: "aiadda.chains.v1", debate: "aiadda.debate.v1" };
+const LS = { pools: "aiadda.pools.v1", accounts: "aiadda.accounts.v1", pin: "aiadda.pinHash.v1", theme: "aiadda.theme", templates: "aiadda.templates.v1", board: "aiadda.board.v1", chains: "aiadda.chains.v1", debate: "aiadda.debate.v1" };
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const isTauri = () => "__TAURI_INTERNALS__" in window;
 async function sha256(t: string) {
@@ -57,15 +84,19 @@ function load<T>(k: string, d: T): T { try { const v = localStorage.getItem(k); 
 
 export default function App() {
   const [accounts, setAccounts] = useState<Account[]>(() => load(LS.accounts, []));
+  const [pools, setPools] = useState<ProxyPool[]>(() => load(LS.pools, []));
+  const [poolForm, setPoolForm] = useState({ name: "", line: "" });
+  const [poolMsg, setPoolMsg] = useState<Record<string, string>>({});
+  const [testingPool, setTestingPool] = useState("");
   const [templates, setTemplates] = useState<Template[]>(() => load(LS.templates, DEFAULT_TEMPLATES));
   const [theme, setTheme] = useState(() => localStorage.getItem(LS.theme) || "auto");
-  const [tab, setTab] = useState<"office" | "accounts" | "relay" | "broadcast" | "templates" | "settings">("office");
+  const [tab, setTab] = useState<"office" | "accounts" | "proxies" | "relay" | "broadcast" | "templates" | "settings">("office");
   const [filter, setFilter] = useState("All");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [prompt, setPrompt] = useState("");
   const [msg, setMsg] = useState("");
-  const [form, setForm] = useState({ name: "", provider: "muse", category: "Work", note: "", proxy: "", timezone: "", role: "Chief Assistant" });
+  const [form, setForm] = useState({ name: "", provider: "muse", category: "Work", note: "", proxy: "", timezone: "", role: "Chief Assistant", poolId: "" });
   const [officeFilter, setOfficeFilter] = useState("All");
   const [deskId, setDeskId] = useState("");
   const [taskInput, setTaskInput] = useState("");
@@ -85,6 +116,7 @@ export default function App() {
   const [boardForm, setBoardForm] = useState({ text: "", source: "আমি", target: "" });
 
   useEffect(() => { localStorage.setItem(LS.accounts, JSON.stringify(accounts)); }, [accounts]);
+  useEffect(() => { localStorage.setItem(LS.pools, JSON.stringify(pools)); }, [pools]);
   useEffect(() => { localStorage.setItem(LS.templates, JSON.stringify(templates)); }, [templates]);
   useEffect(() => { localStorage.setItem(LS.board, JSON.stringify(board)); }, [board]);
   useEffect(() => { localStorage.setItem(LS.chains, JSON.stringify(chains)); }, [chains]);
@@ -102,6 +134,7 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key === "3") setTab("templates");
       if ((e.ctrlKey || e.metaKey) && e.key === "4") setTab("relay");
       if ((e.ctrlKey || e.metaKey) && e.key === "5") setTab("accounts");
+      if ((e.ctrlKey || e.metaKey) && e.key === "6") setTab("proxies");
     };
     addEventListener("keydown", h); return () => removeEventListener("keydown", h);
   }, []);
@@ -124,6 +157,35 @@ export default function App() {
   }, []);
 
   const providerOf = (a: Account) => PROVIDERS.find((p) => p.id === a.provider) || PROVIDERS[0];
+  const poolOf = (a: Account) => pools.find((pl) => pl.id === a.poolId);
+  async function testProxyLine(line: string): Promise<string> {
+    const px = parseProxyLine(line);
+    if (!px) return "❌ Format ভুল — socks5://user:pass@host:port বা http://user:pass@host:port আকারে দাও।";
+    if (!isTauri()) return "ℹ️ Format ঠিক আছে। আসল connect test app-এর ভেতরে (Windows/Android) চলবে, browser preview-তে নয়।";
+    try { return await invoke<string>("test_proxy", { proxy: proxyUrlOf(px) }); }
+    catch (e) { return String(e); }
+  }
+  async function addPool() {
+    const px = parseProxyLine(poolForm.line);
+    if (!poolForm.name.trim()) { setMsg("Pool-এর নাম দাও (যেমন: US Proxy 1)।"); return; }
+    if (!px) { setMsg("❌ Proxy format ভুল — socks5://user:pass@host:port বা http://user:pass@host:port আকারে দাও।"); return; }
+    const pool: ProxyPool = { id: uid(), name: poolForm.name.trim(), proxy: px };
+    setPools((p) => [...p, pool]);
+    setPoolForm({ name: "", line: "" });
+    setMsg(`🌐 Pool "${pool.name}" তৈরি (${maskedProxy(px)}) — এবার account link করো আর Test চাপো।`);
+    setTestingPool(pool.id);
+    const r = await testProxyLine(proxyUrlOf(px));
+    setPoolMsg((m) => ({ ...m, [pool.id]: r }));
+    setPools((p) => p.map((x) => x.id === pool.id ? { ...x, lastTest: r, lastTestOk: r.startsWith("✅"), lastTestAt: Date.now() } : x));
+    setTestingPool("");
+  }
+  async function runPoolTest(pool: ProxyPool) {
+    setTestingPool(pool.id);
+    const r = await testProxyLine(proxyUrlOf(pool.proxy));
+    setPoolMsg((m) => ({ ...m, [pool.id]: r }));
+    setPools((p) => p.map((x) => x.id === pool.id ? { ...x, lastTest: r, lastTestOk: r.startsWith("✅"), lastTestAt: Date.now() } : x));
+    setTestingPool("");
+  }
   const visible = useMemo(() => accounts
     .filter((a) => (filter === "All" || a.category === filter || a.provider === filter || (filter === "★" && a.favorite)) &&
       (a.name + a.provider + a.category + (a.note || "")).toLowerCase().includes(search.toLowerCase()))
@@ -135,7 +197,10 @@ export default function App() {
     setAccounts((prev) => prev.map((x) => x.id === a.id ? { ...x, lastUsed: Date.now(), uses: (x.uses || 0) + 1, status: "duty" as DeskStatus, statusSince: Date.now() } : x));
     const url = providerOf(a).url;
     if (isTauri()) {
-      try { await invoke("open_account", { id: a.id, title: `${providerOf(a).name} — ${a.name} · AI Adda`, url }); return; }
+      const pool = poolOf(a);
+      try { await invoke("open_account", { id: a.id, title: `${providerOf(a).name} — ${a.name} · AI Adda`, url, proxy: pool ? proxyUrlOf(pool.proxy) : null });
+        if (pool) setMsg(`🌐 ${a.name} খুলছে "${pool.name}" proxy দিয়ে (${maskedProxy(pool.proxy)})। Window আগে থেকে খোলা থাকলে Sleep করে আবার খোলো, নাহলে পুরোনো connection-ই থাকবে।`);
+        return; }
       catch (e) { setMsg(`খুলতে সমস্যা: ${e}`); }
     }
     window.open(url, "_blank");
@@ -143,7 +208,7 @@ export default function App() {
   function addAccount() {
     if (!form.name.trim()) { setMsg("Account-এর নাম দাও।"); return; }
     setAccounts((p) => [...p, { id: uid(), ...form, name: form.name.trim(), status: "resting" as DeskStatus, statusSince: Date.now(), task: "" }]);
-    setForm({ ...form, name: "", note: "", proxy: "", timezone: "" });
+    setForm({ ...form, name: "", note: "", proxy: "", timezone: "", poolId: "" });
     setMsg("Account যোগ হয়েছে। Open চাপলে provider-এর নিজের page-এ login করবে।");
   }
   const desk = accounts.find((a) => a.id === deskId);
@@ -213,15 +278,19 @@ export default function App() {
     return `একই প্রশ্নে কয়েকটা AI আলাদা উত্তর দিয়েছে। প্রশ্ন: ${debate.q}\n\n${parts}\n\nএবার তুমি বলো: (১) কোথায় কোথায় মতের অমিল আছে, (২) কোনটা বেশি সঠিক আর কেন, (৩) শেষে একটা চূড়ান্ত, সেরা উত্তর দাও।`;
   }
   function exportData() {
-    const blob = new Blob([JSON.stringify({ app: "AI Adda", version: 3, accounts, templates, board, chains }, null, 2)], { type: "application/json" });
+    // Backup v4: proxy pools WITHOUT passwords (re-enter after import); legacy proxy note stripped.
+    const safeAccounts = accounts.map(({ proxy, ...rest }) => rest);
+    const safePools = pools.map((pl) => ({ ...pl, proxy: { ...pl.proxy, password: "" } }));
+    const blob = new Blob([JSON.stringify({ app: "AI Adda", version: 4, accounts: safeAccounts, pools: safePools, templates, board, chains }, null, 2)], { type: "application/json" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "ai-adda-backup.json"; a.click();
-    setMsg("Backup download হয়েছে (শুধু account-এর নাম/তালিকা — login session বা password নয়)।");
+    setMsg("Backup download হয়েছে (account তালিকা + proxy pool-এর নাম/host — session বা কোনো password নয়; import-এর পর proxy password আবার দিতে হবে)।");
   }
   function importData(file: File) {
     file.text().then((t) => {
       try {
         const d = JSON.parse(t);
         if (Array.isArray(d.accounts)) setAccounts(d.accounts);
+        if (Array.isArray(d.pools)) setPools(d.pools);
         if (Array.isArray(d.templates)) setTemplates(d.templates);
         if (Array.isArray(d.board)) setBoard(d.board);
         if (Array.isArray(d.chains)) setChains(d.chains);
@@ -259,7 +328,7 @@ export default function App() {
       </header>
 
       <nav className="tabs">
-        {([["office", "🏢 Office"], ["accounts", "👥 Accounts"], ["relay", "🔗 আড্ডা Relay"], ["broadcast", "📡 Broadcast"], ["templates", "📝 Templates"], ["settings", "⚙️ Settings"]] as const).map(([k, label]) => (
+        {([["office", "🏢 Office"], ["accounts", "👥 Accounts"], ["proxies", "🌐 Proxy Pools"], ["relay", "🔗 আড্ডা Relay"], ["broadcast", "📡 Broadcast"], ["templates", "📝 Templates"], ["settings", "⚙️ Settings"]] as const).map(([k, label]) => (
           <button key={k} className={tab === k ? "tab on" : "tab"} onClick={() => setTab(k)}>{label}</button>
         ))}
       </nav>
@@ -290,7 +359,7 @@ export default function App() {
                 <span className="badge sm" style={{ background: providerOf(a).grad }}>{a.name[0]?.toUpperCase()}</span>
                 <span className="grow"><strong>{a.name}</strong>
                   <small>{a.role || "Team member"} · {providerOf(a).name}</small>
-                  <small>{STATUS_META[a.status || "resting"].icon} {STATUS_META[a.status || "resting"].label}{a.task ? ` · 📌 ${a.task}` : " · No task yet"}</small>
+                  <small>{STATUS_META[a.status || "resting"].icon} {STATUS_META[a.status || "resting"].label}{a.task ? ` · 📌 ${a.task}` : " · No task yet"}{poolOf(a) ? ` · 🌐 ${poolOf(a)!.name}` : ""}</small>
                 </span>
                 <small>Ctrl+{i + 1}</small>
               </button>
@@ -330,7 +399,7 @@ export default function App() {
                     <span className={`status-pill ${st}`}>{STATUS_META[st].icon} {STATUS_META[st].label}</span>
                   </div>
                   <strong>{a.name}</strong>
-                  <small>{a.role || "Team member"} · {providerOf(a).name} · {a.category}</small>
+                  <small>{a.role || "Team member"} · {providerOf(a).name} · {a.category}{poolOf(a) ? ` · 🌐 ${poolOf(a)!.name}` : ""}</small>
                   <div className="monitor"><span>{st === "sleeping" ? "💤 ঘুমাচ্ছে — click করে জাগাও" : st === "resting" ? "☕ বিশ্রামে আছে" : a.task ? `📌 ${a.task}` : "🖥️ কাজের জন্য তৈরি"}</span></div>
                   <small>{a.task ? `Task: ${a.task}` : "No task assigned yet"}</small>
                   <div className="row desk-actions">
@@ -363,6 +432,10 @@ export default function App() {
               <datalist id="role-list">{ROLES.map((r) => <option key={r} value={r} />)}</datalist>
               <select value={desk.category} onChange={(e) => patchAccount(desk.id, { category: e.target.value })}>
                 {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+              </select>
+              <select value={desk.poolId || ""} onChange={(e) => patchAccount(desk.id, { poolId: e.target.value || undefined })} title="Proxy pool">
+                <option value="">🌐 Proxy নেই (direct)</option>
+                {pools.map((pl) => <option key={pl.id} value={pl.id}>🌐 {pl.name}</option>)}
               </select>
             </div>
             <div className="row">
@@ -404,8 +477,10 @@ export default function App() {
             <datalist id="role-list">{ROLES.map((r) => <option key={r} value={r} />)}</datalist>
             <input placeholder="Note (ঐচ্ছিক — কোন কাজে ব্যবহার করো)" value={form.note}
               onChange={(e) => setForm({ ...form, note: e.target.value })} />
-            <input placeholder="Proxy (ঐচ্ছিক, শুধু note হিসেবে থাকে)" value={form.proxy}
-              onChange={(e) => setForm({ ...form, proxy: e.target.value })} />
+            <select value={form.poolId} onChange={(e) => setForm({ ...form, poolId: e.target.value })} title="Proxy pool">
+              <option value="">🌐 Proxy নেই (direct)</option>
+              {pools.map((pl) => <option key={pl.id} value={pl.id}>🌐 {pl.name}</option>)}
+            </select>
             <input placeholder="Timezone (ঐচ্ছিক)" value={form.timezone}
               onChange={(e) => setForm({ ...form, timezone: e.target.value })} />
           </div>
@@ -433,6 +508,7 @@ export default function App() {
                 <strong>{a.name}</strong>
                 <small>{providerOf(a).name} · {a.category}{a.uses ? ` · ${a.uses} বার খোলা` : ""}</small>
                 {a.note && <small>📝 {a.note}</small>}
+                {poolOf(a) && <small>🌐 {poolOf(a)!.name} · {maskedProxy(poolOf(a)!.proxy)}</small>}
               </div>
               <button className="icon" title="Favorite" onClick={() =>
                 setAccounts((p) => p.map((x) => x.id === a.id ? { ...x, favorite: !x.favorite } : x))}>
@@ -452,6 +528,87 @@ export default function App() {
             <p><strong>আড্ডা এখনো ফাঁকা!</strong></p>
             <p>উপরে থেকে প্রথম account যোগ করো — Muse, ChatGPT, Claude, Gemini… যত খুশি।</p>
           </div>}
+        </section>
+      </>}
+
+      {tab === "proxies" && <>
+        <section className="card">
+          <h2>🌐 নতুন Proxy Pool</h2>
+          <p><small>একটা paid proxy কিনে অনেক account-এ share করো — যেমন ৭টা Muse account এক US proxy-তে। Pool বানিয়ে account link করলেই ওই account-এর window ওই proxy দিয়ে খুলবে (Windows)।</small></p>
+          <div className="row">
+            <input placeholder="Pool-এর নাম (যেমন: US Proxy 1)" value={poolForm.name}
+              onChange={(e) => setPoolForm({ ...poolForm, name: e.target.value })} />
+          </div>
+          <div className="row">
+            <input className="grow-input" placeholder="socks5://user:pass@host:port  অথবা  http://user:pass@host:port"
+              value={poolForm.line} onChange={(e) => setPoolForm({ ...poolForm, line: e.target.value })} />
+            <button onClick={async () => setMsg(await testProxyLine(poolForm.line))}>🧪 আগে Test করো</button>
+            <button className="primary" onClick={addPool}>Pool তৈরি করো</button>
+          </div>
+          {poolForm.line.trim() && (() => { const px = parseProxyLine(poolForm.line);
+            return <p><small>{px ? `✅ Format ঠিক: ${maskedProxy(px)}` : "❌ Format বুঝতে পারছি না — socks5://user:pass@host:port আকারে দাও।"}</small></p>; })()}
+          <p><small>⚠️ <strong>Error 407</strong> মানে proxy username/password ভুল বা মেয়াদ শেষ — provider-এর dashboard থেকে সঠিক login কপি করো। Proxy password শুধু তোমার device-এ থাকে, backup-এ যায় না, কাউকে share করো না — share করলে অন্যরা তোমার paid proxy ব্যবহার করবে।</small></p>
+        </section>
+
+        {pools.map((pool) => {
+          const linked = accounts.filter((a) => a.poolId === pool.id);
+          return (
+          <section key={pool.id} className="card pool-card">
+            <div className="row">
+              <span className="badge" style={{ background: "linear-gradient(135deg,#0ea5e9,#2563eb)" }}>🌐</span>
+              <div className="grow">
+                <strong>{pool.name}</strong>
+                <small>{maskedProxy(pool.proxy)} · {linked.length}টা account linked</small>
+                {pool.lastTest && <small>{pool.lastTestOk ? "🟢" : "🔴"} শেষ test: {pool.lastTest}</small>}
+              </div>
+              <button onClick={() => runPoolTest(pool)} disabled={testingPool === pool.id}>
+                {testingPool === pool.id ? "⏳ Test হচ্ছে…" : "🧪 Test"}</button>
+              <button className="icon danger" title="Pool মুছো" onClick={() => {
+                if (!confirm(`"${pool.name}" pool মুছে ফেলবে? Linked account-গুলো direct হয়ে যাবে।`)) return;
+                setAccounts((p) => p.map((a) => a.poolId === pool.id ? { ...a, poolId: undefined } : a));
+                setPools((p) => p.filter((x) => x.id !== pool.id));
+              }}>🗑</button>
+            </div>
+            {poolMsg[pool.id] && <p className="msg">{poolMsg[pool.id]}</p>}
+            <div className="row">
+              <input className="grow-input" placeholder="Proxy বদলাতে নতুন line paste করো (password import-এর পর খালি থাকলে এখানে দাও)"
+                id={`pool-line-${pool.id}`} />
+              <button onClick={() => {
+                const el = document.getElementById(`pool-line-${pool.id}`) as HTMLInputElement;
+                const px = parseProxyLine(el.value);
+                if (!px) { setMsg("❌ Format ভুল — socks5://user:pass@host:port আকারে দাও।"); return; }
+                setPools((p) => p.map((x) => x.id === pool.id ? { ...x, proxy: px } : x));
+                el.value = ""; setMsg(`🌐 "${pool.name}" update হয়েছে: ${maskedProxy(px)}`);
+              }}>Update</button>
+            </div>
+            <div className="row">
+              <strong>Account link করো:</strong>
+              <button className="chip" onClick={() => setAccounts((p) => p.map((a) => ({ ...a, poolId: pool.id })))}>সবাইকে link করো</button>
+              <button className="chip" onClick={() => setAccounts((p) => p.map((a) => a.poolId === pool.id ? { ...a, poolId: undefined } : a))}>সব unlink</button>
+            </div>
+            <div className="pool-accounts">
+              {accounts.map((a) => (
+                <label key={a.id} className={a.poolId === pool.id ? "pool-acct on" : "pool-acct"}>
+                  <input type="checkbox" checked={a.poolId === pool.id}
+                    onChange={(e) => patchAccount(a.id, { poolId: e.target.checked ? pool.id : undefined })} />
+                  <span className="badge sm" style={{ background: providerOf(a).grad }}>{a.name[0]?.toUpperCase()}</span>
+                  <span className="grow"><strong>{a.name}</strong>
+                    <small>{providerOf(a).name}{a.poolId && a.poolId !== pool.id ? ` · এখন 🌐 ${pools.find((x) => x.id === a.poolId)?.name}` : ""}</small></span>
+                </label>
+              ))}
+              {!accounts.length && <p><small>আগে Accounts tab থেকে account যোগ করো।</small></p>}
+            </div>
+          </section>); })}
+        {!pools.length && <div className="empty">
+          <div className="logo big">🌐</div>
+          <p><strong>কোনো proxy pool নেই!</strong></p>
+          <p>উপরে pool বানাও — এক proxy-তে যত খুশি account link করা যাবে।</p>
+        </div>}
+        <section className="card">
+          <h2>ℹ️ Proxy কীভাবে কাজ করে — সৎ সীমাবদ্ধতা</h2>
+          <p><small><strong>Windows:</strong> linked account-এর window ওই proxy দিয়ে খোলে। তবে WebView2 proxy password নেয় না — শুধু host:port পায়, তাই password-ওয়ালা proxy হলে window-তে login prompt আসতে পারে বা 407 দেখাতে পারে; তখন username/password হাতে দাও, অথবা provider-এর IP-whitelist (নিজের IP allow) ব্যবহার করো। Window আগে থেকে খোলা থাকলে proxy বদলাতে Sleep করে আবার খোলো।</small></p>
+          <p><small><strong>Android:</strong> pool assignment save থাকে, কিন্তু Android WebView-তে per-window proxy-র API নেই বলে phone-এ proxy এখনো প্রয়োগ হয় না — সেখানে direct connection চলবে।</small></p>
+          <p><small>Test button আসলেই proxy-তে connect করে যাচাই করে (HTTP CONNECT / SOCKS5 login)। Password শুধু এই device-এ, UI-তে masked, backup export-এ থাকে না।</small></p>
         </section>
       </>}
 
@@ -641,7 +798,7 @@ export default function App() {
         </section>
         <section className="card">
           <h2>💾 Backup / Restore</h2>
-          <p><small>শুধু account-এর তালিকা, note আর template — login session/password কখনো export হয় না।</small></p>
+          <p><small>শুধু account-এর তালিকা, note, template আর proxy pool-এর নাম/host — login session বা কোনো password (proxy password-ও) কখনো export হয় না। Import-এর পর proxy password আবার দিতে হবে।</small></p>
           <div className="row">
             <button className="primary" onClick={exportData}>Backup download</button>
             <button onClick={() => fileRef.current?.click()}>Backup import</button>
@@ -651,7 +808,7 @@ export default function App() {
         </section>
         <section className="card">
           <h2>⌨️ Keyboard shortcuts (desktop)</h2>
-          <p><small>Ctrl+K team খোঁজা · Ctrl+1 Office · Ctrl+2 Broadcast · Ctrl+3 Templates · Ctrl+4 আড্ডা Relay · Ctrl+5 Accounts</small></p>
+          <p><small>Ctrl+K team খোঁজা · Ctrl+1 Office · Ctrl+2 Broadcast · Ctrl+3 Templates · Ctrl+4 আড্ডা Relay · Ctrl+5 Accounts · Ctrl+6 Proxy Pools</small></p>
           <h2>📊 ব্যবহার</h2>
           <p><small>মোট account {accounts.length}টা · মোট খোলা হয়েছে {accounts.reduce((s, a) => s + (a.uses || 0), 0)} বার</small></p>
         </section>

@@ -105,3 +105,12 @@ button.danger:hover { background: rgba(220,38,38,.18); }
 .desk-actions { margin-top: auto; }
 .desk-view { border: 2px solid var(--accent); }
 .grow-input { flex: 1; min-width: 200px; }
+
+/* ---- Proxy pools ---- */
+.pool-card { border-left: 5px solid #0ea5e9; }
+.pool-accounts { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 9px; margin-top: 8px; }
+.pool-acct { display: flex; gap: 10px; align-items: center; background: var(--bg); border: 1px solid var(--border);
+  border-radius: 14px; padding: 10px 12px; cursor: pointer; transition: border-color .12s, transform .12s; }
+.pool-acct:hover { transform: translateY(-1px); }
+.pool-acct.on { border-color: #0ea5e9; outline: 1px solid #0ea5e9; background: rgba(14,165,233,.10); }
+.pool-acct input[type="checkbox"] { width: 18px; height: 18px; accent-color: #0ea5e9; }
